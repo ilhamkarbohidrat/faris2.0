@@ -1,176 +1,209 @@
 /**
  * HealthBot - lapis frontend (jalan di browser)
- * Tugasnya: ambil input pengguna, kirim ke /api/chat, tampilkan hasil triase.
+ * Taruh file ini di root repo, sejajar dengan index.html.
+ *
+ * Tugasnya: ambil input pengguna, kirim ke /api/chat, lalu render balasan
+ * sesuai tipenya. Backend yang menentukan tipe: "triase", "curhat", atau
+ * "krisis". Frontend tidak menebak-nebak sendiri.
  */
 
-const elChat = document.getElementById("chat");
-const elInput = document.getElementById("input-keluhan");
-const elTombolPeriksa = document.getElementById("btn-periksa");
-const elChip = document.querySelectorAll(".chip");
+const stream = document.getElementById('stream');
+const input  = document.getElementById('input');
+const send   = document.getElementById('send');
 
 // Riwayat percakapan, dikirim ke backend supaya AI punya konteks.
 let riwayat = [];
 
-function waktuSekarang() {
-  const now = new Date();
-  return now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
-}
-
-function tambahBubbleUser(teks) {
-  const bubble = document.createElement("div");
-  bubble.className = "bubble bubble-user";
-  bubble.textContent = teks;
-  elChat.appendChild(bubble);
-  elChat.scrollTop = elChat.scrollHeight;
-}
-
-// Mapping tingkat urgensi dari backend ke label warna di UI.
-const PETA_URGENSI = {
-  MANDIRI: { label: "HIJAU", kelas: "hijau" },
-  KLINIK: { label: "KUNING", kelas: "kuning" },
-  IGD: { label: "MERAH", kelas: "merah" },
+const LEVELS = {
+  MANDIRI: { label: 'Bisa rawat mandiri', color: 'var(--leaf)',  pos: 8  },
+  KLINIK:  { label: 'Sebaiknya ke klinik', color: 'var(--amber)', pos: 50 },
+  IGD:     { label: 'Segera ke IGD',       color: 'var(--coral)', pos: 92 }
 };
 
-function buatKartuTriase(hasil, modeAman) {
-  const info = PETA_URGENSI[hasil.tingkat_urgensi] || PETA_URGENSI.KLINIK;
+function el(html){ const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild; }
+function scroll(){ window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }); }
+function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
-  const kartu = document.createElement("div");
-  kartu.className = `kartu-triase kartu-${info.kelas}`;
-
-  const tindakanTeks =
-    hasil.tingkat_urgensi === "IGD"
-      ? "Segera ke IGD"
-      : hasil.tingkat_urgensi === "MANDIRI"
-      ? "Rawat di rumah, pantau kondisi"
-      : "Periksa ke puskesmas atau klinik";
-
-  kartu.innerHTML = `
-    <div class="strip"><span>${info.label}</span></div>
-    <div class="isi">
-      <div class="header-kartu">
-        <span class="waktu">TRIASE / ${waktuSekarang()}</span>
-        ${modeAman ? '<span class="badge-aman">MODE AMAN</span>' : ""}
-      </div>
-
-      <div class="tab-urgensi">
-        <div class="tab ${info.label === "HIJAU" ? "aktif hijau" : "nonaktif"}">HIJAU</div>
-        <div class="tab ${info.label === "KUNING" ? "aktif kuning" : "nonaktif"}">KUNING</div>
-        <div class="tab ${info.label === "MERAH" ? "aktif merah" : "nonaktif"}">MERAH</div>
-      </div>
-
-      <p class="ringkasan">${escapeHTML(hasil.ringkasan || "")}</p>
-      <p class="tindakan"><strong>Tindakan:</strong> ${tindakanTeks}</p>
-
-      ${
-        hasil.kemungkinan_kondisi && hasil.kemungkinan_kondisi.length
-          ? `<div class="blok">
-              <h4>KEMUNGKINAN KAITAN</h4>
-              <ul>${hasil.kemungkinan_kondisi
-                .map((k) => `<li><strong>${escapeHTML(k.nama)}</strong> — ${escapeHTML(k.catatan)}</li>`)
-                .join("")}</ul>
-            </div>`
-          : ""
-      }
-
-      <div class="blok">
-        <h4>YANG SEBAIKNYA DILAKUKAN</h4>
-        <ul>${(hasil.yang_harus_dilakukan || []).map((s) => `<li>${escapeHTML(s)}</li>`).join("")}</ul>
-      </div>
-
-      ${
-        hasil.tanda_bahaya && hasil.tanda_bahaya.length
-          ? `<div class="blok">
-              <h4>SEGERA KE IGD BILA MUNCUL</h4>
-              <ul>${hasil.tanda_bahaya.map((s) => `<li>${escapeHTML(s)}</li>`).join("")}</ul>
-            </div>`
-          : ""
-      }
-
-      ${
-        hasil.pertanyaan_lanjutan && hasil.pertanyaan_lanjutan.length
-          ? `<div class="blok">
-              <h4>BOLEH DIJAWAB SUPAYA LEBIH AKURAT</h4>
-              <ul>${hasil.pertanyaan_lanjutan.map((s) => `<li>${escapeHTML(s)}</li>`).join("")}</ul>
-            </div>`
-          : ""
-      }
-
-      <p class="disclaimer">Ini bukan diagnosis. Hanya dokter yang berwenang menegakkan diagnosis dan menentukan penanganan.</p>
-    </div>
-  `;
-
-  return kartu;
+function addUser(text){
+  stream.append(el('<div class="row me"><div class="bubble">' + esc(text) + '</div></div>'));
+  scroll();
 }
 
-function escapeHTML(str) {
-  const div = document.createElement("div");
-  div.textContent = String(str ?? "");
-  return div.innerHTML;
+function addBot(html){
+  const row = el('<div class="row"><div class="pip"></div><div class="bubble">' + html + '</div></div>');
+  stream.append(row);
+  scroll();
+  const knob = row.querySelector('.knob');
+  if (knob) requestAnimationFrame(() => { knob.style.left = knob.dataset.pos + '%'; });
 }
 
-async function periksaKeluhan(teksKeluhan) {
-  const keluhan = (teksKeluhan ?? "").trim();
+function typing(on){
+  const t = document.getElementById('typing');
+  if (on && !t){
+    stream.append(el('<div class="row" id="typing"><div class="pip"></div><div class="bubble typing"><i></i><i></i><i></i></div></div>'));
+    scroll();
+  }
+  if (!on && t) t.remove();
+}
 
-  if (!keluhan) {
-    elChat.appendChild(buatKartuTriase({ tingkat_urgensi: "KLINIK", ringkasan: "Permintaan tidak bisa diproses: Keluhan kosong", yang_harus_dilakukan: ["Tulis keluhanmu di kolom teks terlebih dahulu."] }, true));
-    return;
+/* =====================================================================
+   RENDER - satu fungsi per tipe balasan
+   ===================================================================== */
+
+// Kotak yang muncul kalau server mendeteksi tekanan berat.
+// Sengaja tidak berwarna merah: ini ajakan, bukan alarm.
+function kotakDukungan(){
+  return '<div class="support">'
+    + '<div class="eyebrow">Kalau terasa makin berat</div>'
+    + '<ul>'
+    + '<li>Cerita ke satu orang yang kamu percaya. Boleh keluarga, guru BK, atau teman dekat.</li>'
+    + '<li>Layanan dukungan psikologis Kemenkes: telepon <strong>119</strong> lalu tekan ekstensi <strong>8</strong>. Gratis, 24 jam.</li>'
+    + '</ul></div>';
+}
+
+function renderTriase(d){
+  const L = LEVELS[d.tingkat_urgensi] || LEVELS.KLINIK;
+  let html = '<p>' + esc(d.ringkasan) + '</p>';
+
+  html += '<div class="triage">'
+    + '<span class="level" style="background:' + L.color + '">'
+    + '<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M4 12h4l2-5 3 10 2-5h5"/></svg>'
+    + L.label + '</span>'
+    + '<div class="meter">'
+    + '<div class="track"></div>'
+    + '<div class="knob" data-pos="' + L.pos + '" style="left:8%;border-color:' + L.color + '"></div>'
+    + '<div class="stops"><span>Rawat mandiri</span><span>Klinik</span><span>IGD</span></div>'
+    + '</div>';
+
+  if (d.kemungkinan_kondisi && d.kemungkinan_kondisi.length){
+    html += '<div class="eyebrow">Kemungkinan kaitan</div><ul class="conds">'
+      + d.kemungkinan_kondisi.map(k => '<li><b>' + esc(k.nama) + '</b> — ' + esc(k.catatan) + '</li>').join('')
+      + '</ul>';
   }
 
-  tambahBubbleUser(keluhan);
-  elInput.value = "";
-  elTombolPeriksa.disabled = true;
-  elTombolPeriksa.textContent = "Memeriksa...";
+  if (d.yang_harus_dilakukan && d.yang_harus_dilakukan.length){
+    html += '<ul class="advice">'
+      + d.yang_harus_dilakukan.map(a => '<li>' + esc(a) + '</li>').join('')
+      + '</ul>';
+  }
+
+  if (d.tanda_bahaya && d.tanda_bahaya.length){
+    html += '<div class="redflag"><strong>Segera ke IGD kalau muncul:</strong> '
+      + d.tanda_bahaya.map(esc).join(', ') + '.</div>';
+  }
+
+  if (d.pertanyaan_lanjutan && d.pertanyaan_lanjutan.length){
+    html += '<div class="asks">Boleh dijawab supaya penilaiannya lebih tepat:<ul>'
+      + d.pertanyaan_lanjutan.map(q => '<li>' + esc(q) + '</li>').join('')
+      + '</ul></div>';
+  }
+
+  if (d.sarankan_bantuan) html += kotakDukungan();
+
+  return html + '</div>';
+}
+
+function renderCurhat(d){
+  let html = '<p>' + esc(d.tanggapan) + '</p>';
+
+  if (d.saran_lembut && d.saran_lembut.length){
+    html += '<ul class="advice">'
+      + d.saran_lembut.map(s => '<li>' + esc(s) + '</li>').join('')
+      + '</ul>';
+  }
+
+  if (d.pertanyaan_lanjutan && d.pertanyaan_lanjutan.length){
+    html += '<p style="margin-top:10px">' + esc(d.pertanyaan_lanjutan[0]) + '</p>';
+  }
+
+  if (d.sarankan_bantuan) html += kotakDukungan();
+
+  return html;
+}
+
+function renderKrisis(d){
+  let html = '<p>' + esc(d.tanggapan) + '</p>'
+    + '<div class="support"><div class="eyebrow">Yang bisa kamu lakukan sekarang</div><ul>';
+  html += (d.bantuan || []).map(b => '<li>' + esc(b) + '</li>').join('');
+  return html + '</ul></div>';
+}
+
+function render(d){
+  if (d.tipe === 'krisis') return renderKrisis(d);
+  if (d.tipe === 'curhat') return renderCurhat(d);
+  return renderTriase(d);
+}
+
+/* =====================================================================
+   ALUR
+   ===================================================================== */
+
+async function submit(text){
+  const pesan = (text || '').trim();
+  if (!pesan) return;
+
+  addUser(pesan);
+  input.value = '';
+  input.style.height = 'auto';
+  send.disabled = true;
+  typing(true);
 
   try {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pesan: keluhan, riwayat }),
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pesan, riwayat })
     });
 
     const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal memproses permintaan');
 
-    if (!res.ok) {
-      throw new Error(data.error || "Gagal memproses permintaan");
-    }
+    typing(false);
+    addBot(render(data));
 
-    const modeAman = data.sumber === "cadangan";
-    elChat.appendChild(buatKartuTriase(data, modeAman));
+    // Simpan konteks buat pesan berikutnya.
+    riwayat.push({ peran: 'user', teks: pesan });
+    riwayat.push({ peran: 'bot',  teks: data.ringkasan || data.tanggapan || '' });
 
-    // Simpan ke riwayat supaya AI punya konteks percakapan berikutnya.
-    riwayat.push({ peran: "user", teks: keluhan });
-    riwayat.push({ peran: "bot", teks: data.ringkasan || "" });
   } catch (err) {
-    console.error("Gagal fetch:", err);
-    elChat.appendChild(
-      buatKartuTriase(
-        {
-          tingkat_urgensi: "KLINIK",
-          ringkasan: "Koneksi ke server gagal. Supaya aman, anggap keluhan ini perlu diperiksa tenaga medis.",
-          yang_harus_dilakukan: [
-            "Coba lagi setelah koneksi stabil.",
-            "Periksakan diri ke puskesmas atau klinik bila keluhan berlanjut.",
-          ],
-        },
-        true
-      )
-    );
+    console.error('Gagal fetch:', err);
+    typing(false);
+    addBot('<p>Koneksi ke server gagal, jadi aku belum bisa menanggapi. Coba kirim lagi sebentar lagi.</p>'
+      + '<p>Kalau ini soal keluhan fisik yang terasa berat, jangan tunggu aku, langsung periksa ke puskesmas atau klinik.</p>');
   } finally {
-    elTombolPeriksa.disabled = false;
-    elTombolPeriksa.textContent = "Periksa";
-    elChat.scrollTop = elChat.scrollHeight;
+    send.disabled = false;
+    input.focus();
+    scroll();
   }
 }
 
-elTombolPeriksa.addEventListener("click", () => periksaKeluhan(elInput.value));
+send.onclick = () => submit(input.value);
 
-elInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    periksaKeluhan(elInput.value);
-  }
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); submit(input.value); }
 });
 
-elChip.forEach((chip) => {
-  chip.addEventListener("click", () => periksaKeluhan(chip.textContent));
+input.addEventListener('input', () => {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 120) + 'px';
 });
+
+/* ---- chip saran ---- */
+const SUGGESTIONS = [
+  'Demam 3 hari, batuk kering, badan pegal',
+  'Sakit kepala sebelah sejak kemarin, mual',
+  'Anak 5 tahun diare 4 kali sejak pagi',
+  'Lagi capek banget sama sekolah'
+];
+
+const chips = document.getElementById('chips');
+SUGGESTIONS.forEach(s => {
+  const b = el('<button class="chip">' + esc(s) + '</button>');
+  b.onclick = () => submit(s);
+  chips.append(b);
+});
+
+/* ---- sapaan awal ---- */
+addBot('<p>Halo. Aku <strong>HealthBot</strong>.</p>'
+  + '<p>Kalau kamu punya keluhan fisik, ceritakan sedetail mungkin: sejak kapan, seberapa berat, ada keluhan lain apa. Nanti aku perkirakan seberapa mendesak dan sebaiknya kamu ke mana.</p>'
+  + '<p>Kalau yang lagi berat itu perasaanmu, boleh juga cerita di sini. Aku cuma program, jadi aku nggak bisa menggantikan orang yang beneran ada di sampingmu, tapi aku bisa dengerin dulu.</p>');
