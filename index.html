@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HealthBot — Skrining awal gejala</title>
+<title>HealthBot</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -123,6 +123,32 @@ h1{
   padding:10px 12px;border-radius:0 10px 10px 0;font-size:13.5px;line-height:1.55;
 }
 
+/* ---------- blok tambahan ---------- */
+.eyebrow{
+  font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;
+  color:var(--ink-soft);margin:14px 0 6px;
+}
+.conds{list-style:none;padding:0;margin:0;font-size:14px;line-height:1.55}
+.conds li{padding:4px 0}
+.conds b{font-weight:700}
+.asks{
+  margin-top:12px;background:#F4FAF6;border:1px solid var(--line);
+  border-radius:12px;padding:11px 13px;font-size:13.5px;line-height:1.55;
+}
+.asks ul{margin:6px 0 0;padding-left:18px}
+.asks li{padding:2px 0}
+
+/* ---------- kotak dukungan (curhat & krisis) ---------- */
+.support{
+  margin-top:14px;background:#FFF8EC;border:1px solid #F6DFAE;
+  border-radius:14px;padding:13px 15px;font-size:14px;line-height:1.6;
+}
+.support .eyebrow{margin-top:0;color:#8A6318}
+.support ul{list-style:none;padding:0;margin:0}
+.support li{display:flex;gap:9px;padding:4px 0}
+.support li::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--amber);margin-top:8px;flex:none}
+.support a{color:var(--leaf-deep);font-weight:600}
+
 /* ---------- typing ---------- */
 .typing{display:flex;gap:5px;padding:16px}
 .typing i{width:7px;height:7px;border-radius:50%;background:var(--ink-soft);opacity:.4;animation:bob 1.1s infinite}
@@ -172,7 +198,7 @@ textarea::placeholder{color:#9BB3A9}
     <div class="face" aria-hidden="true"><i></i></div>
     <div>
       <h1>HealthBot</h1>
-      <div class="sub"><span class="dot-live"></span>Skrining awal · bukan diagnosis</div>
+      <div class="sub"><span class="dot-live"></span>Siap dengerin</div>
     </div>
   </header>
 
@@ -181,12 +207,12 @@ textarea::placeholder{color:#9BB3A9}
   <div class="dock">
     <div class="chips" id="chips"></div>
     <div class="composer">
-      <textarea id="input" rows="1" placeholder="Ceritakan gejalanya: sejak kapan, seberapa berat…"></textarea>
+      <textarea id="input" rows="1" placeholder="Ceritakan aja, mau soal gejala atau soal yang lagi kamu rasain…"></textarea>
       <button class="send" id="send" aria-label="Kirim">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
       </button>
     </div>
-    <p class="disclaimer">Bukan alat diagnosis. Kalau darurat, telepon <b>119</b>.</p>
+    <p class="disclaimer">HealthBot membantu memperkirakan, bukan memutuskan. Keputusan medis tetap ada di tangan tenaga kesehatan. Kalau keadaannya darurat, langsung hubungi <b>119</b>.</p>
   </div>
 
 </div>
@@ -196,22 +222,26 @@ const stream = document.getElementById('stream');
 const input  = document.getElementById('input');
 const send   = document.getElementById('send');
 
+// Riwayat percakapan, dikirim ke backend supaya AI punya konteks.
+let riwayat = [];
+
 const LEVELS = {
-  mandiri: {label:'Bisa rawat mandiri', color:'var(--leaf)',  pos:8},
-  klinik : {label:'Sebaiknya ke klinik', color:'var(--amber)', pos:50},
-  igd    : {label:'Segera ke IGD',       color:'var(--coral)', pos:92}
+  MANDIRI: {label:'Bisa rawat mandiri', color:'var(--leaf)',  pos:8},
+  KLINIK : {label:'Sebaiknya ke klinik', color:'var(--amber)', pos:50},
+  IGD    : {label:'Segera ke IGD',       color:'var(--coral)', pos:92}
 };
 
 function el(html){ const d=document.createElement('div'); d.innerHTML=html.trim(); return d.firstElementChild; }
-function scroll(){ stream.scrollIntoView(false); window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'}); }
+function scroll(){ window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'}); }
+function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
 function addUser(text){
-  stream.append(el(`<div class="row me"><div class="bubble">${escape(text)}</div></div>`));
+  stream.append(el('<div class="row me"><div class="bubble">'+esc(text)+'</div></div>'));
   scroll();
 }
 
 function addBot(html){
-  const row = el(`<div class="row"><div class="pip"></div><div class="bubble">${html}</div></div>`);
+  const row = el('<div class="row"><div class="pip"></div><div class="bubble">'+html+'</div></div>');
   stream.append(row); scroll();
   const knob = row.querySelector('.knob');
   if(knob) requestAnimationFrame(()=>{ knob.style.left = knob.dataset.pos + '%'; });
@@ -220,102 +250,134 @@ function addBot(html){
 function typing(on){
   let t = document.getElementById('typing');
   if(on && !t){
-    stream.append(el(`<div class="row" id="typing"><div class="pip"></div><div class="bubble typing"><i></i><i></i><i></i></div></div>`));
+    stream.append(el('<div class="row" id="typing"><div class="pip"></div><div class="bubble typing"><i></i><i></i><i></i></div></div>'));
     scroll();
   }
   if(!on && t) t.remove();
 }
 
-function escape(s){ return s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+/* =====================================================================
+   RENDER
+   Satu fungsi per tipe balasan. Backend yang menentukan tipenya.
+   ===================================================================== */
 
-/* ---- triage card markup ---- */
-function triageCard(level, intro, advice, redflag){
-  const L = LEVELS[level];
-  return `
-    <p>${intro}</p>
-    <div class="triage">
-      <span class="level" style="background:${L.color}">
-        <svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M4 12h4l2-5 3 10 2-5h5"/></svg>
-        ${L.label}
-      </span>
-      <div class="meter">
-        <div class="track"></div>
-        <div class="knob" data-pos="${L.pos}" style="left:8%;border-color:${L.color}"></div>
-        <div class="stops"><span>Rawat mandiri</span><span>Klinik</span><span>IGD</span></div>
-      </div>
-      <ul class="advice">${advice.map(a=>`<li>${a}</li>`).join('')}</ul>
-      ${redflag ? `<div class="redflag"><strong>Segera ke IGD kalau:</strong> ${redflag}</div>` : ''}
-    </div>`;
+// Kotak yang muncul kalau server mendeteksi tekanan berat.
+// Sengaja tidak berwarna merah: ini ajakan, bukan alarm.
+function kotakDukungan(){
+  return '<div class="support">'
+    + '<div class="eyebrow">Kalau terasa makin berat</div>'
+    + '<ul>'
+    + '<li>Cerita ke satu orang yang kamu percaya. Boleh keluarga, guru BK, atau teman dekat.</li>'
+    + '<li>Layanan dukungan psikologis Kemenkes: telepon <strong>119</strong> lalu tekan ekstensi <strong>8</strong>. Gratis, 24 jam.</li>'
+    + '</ul></div>';
 }
 
-/* =====================================================================
-   MOCK BRAIN — ganti seluruh fungsi reply() ini dengan fetch ke API kamu.
-   Contoh: const r = await fetch('/api/chat',{method:'POST',body:...})
-   ===================================================================== */
-function reply(text){
-  const q = text.toLowerCase();
+function renderTriase(d){
+  const L = LEVELS[d.tingkat_urgensi] || LEVELS.KLINIK;
+  let html = '<p>'+esc(d.ringkasan)+'</p>';
 
-  // 1. Pertanyaan identitas — dijawab, tetap dalam karakter
-  if(/(siapa|nama)\s*(kamu|kau|lu|anda|mu)?|kamu (itu )?apa|kenalan/.test(q)){
-    return `<p>Aku <strong>HealthBot</strong>. Tugasku satu: dengar keluhanmu, lalu memperkirakan seberapa mendesak dan ke mana sebaiknya kamu pergi — rawat mandiri, klinik, atau IGD.</p>
-            <p>Aku bukan dokter dan tidak mendiagnosis. Coba ceritakan gejalanya?</p>`;
+  html += '<div class="triage">'
+    + '<span class="level" style="background:'+L.color+'">'
+    + '<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M4 12h4l2-5 3 10 2-5h5"/></svg>'
+    + L.label + '</span>'
+    + '<div class="meter">'
+    + '<div class="track"></div>'
+    + '<div class="knob" data-pos="'+L.pos+'" style="left:8%;border-color:'+L.color+'"></div>'
+    + '<div class="stops"><span>Rawat mandiri</span><span>Klinik</span><span>IGD</span></div>'
+    + '</div>';
+
+  if(d.kemungkinan_kondisi && d.kemungkinan_kondisi.length){
+    html += '<div class="eyebrow">Kemungkinan kaitan</div><ul class="conds">'
+      + d.kemungkinan_kondisi.map(k => '<li><b>'+esc(k.nama)+'</b> — '+esc(k.catatan)+'</li>').join('')
+      + '</ul>';
   }
 
-  // 2. Matematika — dihitung
-  const m = text.match(/^[\s\d+\-*/().,^%]+$/);
-  if(m && /\d/.test(text) && /[+\-*/^]/.test(text)){
-    try{
-      const expr = text.replace(/,/g,'.').replace(/\^/g,'**');
-      const val = Function('"use strict";return ('+expr+')')();
-      if(Number.isFinite(val))
-        return `<p><strong>${escape(text.trim())} = ${Math.round(val*1e6)/1e6}</strong></p>
-                <p>Ngomong-ngomong, aku dibuat untuk keluhan kesehatan. Ada yang mau diceritakan?</p>`;
-    }catch(e){}
+  if(d.yang_harus_dilakukan && d.yang_harus_dilakukan.length){
+    html += '<ul class="advice">'
+      + d.yang_harus_dilakukan.map(a => '<li>'+esc(a)+'</li>').join('')
+      + '</ul>';
   }
 
-  // 3. Minta ramalan / prediksi
-  if(/prediksi|ramal|masa depan|besok kena|bakal sakit|umur berapa|sembuh kapan/.test(q)){
-    return `<p>Aku nggak bisa meramal. Menebak-nebak soal kesehatan justru bagian yang paling berbahaya — itu persis kesalahan yang bikin orang menunda ke dokter.</p>
-            <p>Yang bisa aku lakukan: menilai gejala yang <em>sedang</em> kamu rasakan sekarang dan bilang seberapa mendesak. Mau coba?</p>`;
+  if(d.tanda_bahaya && d.tanda_bahaya.length){
+    html += '<div class="redflag"><strong>Segera ke IGD kalau muncul:</strong> '
+      + d.tanda_bahaya.map(esc).join(', ') + '.</div>';
   }
 
-  // 4. Gejala darurat
-  if(/nyeri dada|sesak berat|pingsan|kejang|tidak sadar|stroke|lumpuh|muntah darah|bab hitam/.test(q)){
-    return triageCard('igd',
-      'Yang kamu sebut termasuk tanda bahaya. Jangan tunggu membaik sendiri.',
-      ['Hubungi <strong>119</strong> atau langsung ke IGD terdekat sekarang.',
-       'Jangan menyetir sendiri — minta diantar.',
-       'Kalau bisa, catat sejak jam berapa keluhan mulai. Itu ditanya di IGD.']);
+  if(d.pertanyaan_lanjutan && d.pertanyaan_lanjutan.length){
+    html += '<div class="asks">Boleh dijawab supaya penilaiannya lebih tepat:<ul>'
+      + d.pertanyaan_lanjutan.map(q => '<li>'+esc(q)+'</li>').join('')
+      + '</ul></div>';
   }
 
-  // 5. Gejala sedang
-  if(/demam|panas|batuk|pilek|diare|mencret|muntah|sakit kepala|pusing|nyeri|sakit perut|gatal|ruam/.test(q)){
-    const anak = /anak|balita|bayi|adik/.test(q);
-    return triageCard('klinik',
-      anak ? 'Untuk anak, ambang batasnya lebih rendah daripada orang dewasa. Ini penilaian awalnya:'
-           : 'Terima kasih ceritanya. Ini penilaian awalku:',
-      ['Pantau 24–48 jam. Catat suhu tiap 4 jam dan berapa kali gejalanya muncul.',
-       'Cukupi cairan — oralit lebih baik daripada air putih saja kalau ada diare atau muntah.',
-       'Kalau belum membaik setelah 2 hari, atau makin berat, ke klinik atau puskesmas.'],
-      anak ? 'anak lemas dan sulit dibangunkan, tidak mau minum sama sekali, kencing berkurang drastis, atau napas terlihat cepat dan berat.'
-           : 'muncul sesak napas, nyeri dada, bingung/linglung, atau demam di atas 39°C yang tidak turun dengan obat.');
+  if(d.sarankan_bantuan) html += kotakDukungan();
+
+  return html + '</div>';
+}
+
+function renderCurhat(d){
+  let html = '<p>'+esc(d.tanggapan)+'</p>';
+
+  if(d.saran_lembut && d.saran_lembut.length){
+    html += '<ul class="advice">'
+      + d.saran_lembut.map(s => '<li>'+esc(s)+'</li>').join('')
+      + '</ul>';
   }
 
-  // 6. Di luar topik
-  return `<p>Itu di luar jangkauanku. Aku sengaja dibatasi ke satu hal: menilai gejala kesehatan dan menentukan tingkat urgensinya.</p>
-          <p>Kalau kamu atau orang di sekitarmu sedang ada keluhan, ceritakan — sejak kapan, seberapa berat, dan ada gejala lain apa.</p>`;
+  if(d.pertanyaan_lanjutan && d.pertanyaan_lanjutan.length){
+    html += '<p style="margin-top:10px">'+esc(d.pertanyaan_lanjutan[0])+'</p>';
+  }
+
+  if(d.sarankan_bantuan) html += kotakDukungan();
+
+  return html;
+}
+
+function renderKrisis(d){
+  let html = '<p>'+esc(d.tanggapan)+'</p><div class="support">'
+    + '<div class="eyebrow">Yang bisa kamu lakukan sekarang</div><ul>';
+  html += (d.bantuan || []).map(b => '<li>'+esc(b)+'</li>').join('');
+  return html + '</ul></div>';
+}
+
+function render(d){
+  if(d.tipe === 'krisis') return renderKrisis(d);
+  if(d.tipe === 'curhat') return renderCurhat(d);
+  return renderTriase(d);
 }
 
 /* ---- flow ---- */
 async function submit(text){
-  if(!text.trim()) return;
-  addUser(text);
+  const pesan = (text || '').trim();
+  if(!pesan) return;
+
+  addUser(pesan);
   input.value=''; input.style.height='auto'; send.disabled=true;
   typing(true);
-  await new Promise(r=>setTimeout(r, 700 + Math.random()*500));
-  typing(false);
-  addBot(reply(text));
-  send.disabled=false; input.focus();
+
+  try{
+    const res = await fetch('/api/chat', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ pesan, riwayat })
+    });
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.error || 'Gagal memproses permintaan');
+
+    typing(false);
+    addBot(render(data));
+
+    // Simpan konteks buat pesan berikutnya.
+    riwayat.push({ peran:'user', teks: pesan });
+    riwayat.push({ peran:'bot',  teks: data.ringkasan || data.tanggapan || '' });
+
+  }catch(err){
+    console.error(err);
+    typing(false);
+    addBot('<p>Koneksi ke server gagal, jadi aku belum bisa menanggapi. Coba kirim lagi sebentar lagi.</p>'
+      + '<p>Kalau ini soal keluhan fisik yang terasa berat, jangan tunggu aku — langsung periksa ke puskesmas atau klinik.</p>');
+  }finally{
+    send.disabled=false; input.focus(); scroll();
+  }
 }
 
 send.onclick = ()=>submit(input.value);
@@ -331,18 +393,19 @@ const SUGGESTIONS = [
   'Demam 3 hari, batuk kering, badan pegal',
   'Sakit kepala sebelah sejak kemarin, mual',
   'Anak 5 tahun diare 4 kali sejak pagi',
-  'Kamu siapa?'
+  'Lagi capek banget sama sekolah'
 ];
 const chips = document.getElementById('chips');
 SUGGESTIONS.forEach(s=>{
-  const b = el(`<button class="chip">${s}</button>`);
+  const b = el('<button class="chip">'+esc(s)+'</button>');
   b.onclick = ()=>submit(s);
   chips.append(b);
 });
 
 /* ---- sapaan awal ---- */
-addBot(`<p>Halo. Aku <strong>HealthBot</strong> — aku bantu memperkirakan seberapa mendesak keluhanmu dan ke mana sebaiknya kamu pergi.</p>
-        <p>Ceritakan sedetail mungkin: sejak kapan, seberapa berat, dan ada keluhan lain apa. Makin lengkap, makin tepat penilaiannya.</p>`);
+addBot('<p>Halo. Aku <strong>HealthBot</strong>.</p>'
+  + '<p>Kalau kamu punya keluhan fisik, ceritakan sedetail mungkin — sejak kapan, seberapa berat, ada keluhan lain apa. Nanti aku perkirakan seberapa mendesak dan sebaiknya kamu ke mana.</p>'
+  + '<p>Kalau yang lagi berat itu perasaanmu, boleh juga cerita di sini. Aku cuma program, jadi aku nggak bisa menggantikan orang yang beneran ada di sampingmu, tapi aku bisa dengerin dulu.</p>');
 </script>
 </body>
 </html>
