@@ -1,20 +1,21 @@
 /**
- * HealthBot AI - lapis server
- * Berjalan sebagai Vercel Serverless Function di /api/chat
+ * HealthBot - lapis server
+ * Taruh file ini di:  api/chat.js
  *
- * Alur:
- *   1. Cek red flag dengan aturan (rule-based). Kalau kena, langsung balas IGD
- *      tanpa menunggu AI. Ini supaya kasus gawat tidak pernah bergantung pada
- *      benar atau salahnya model.
- *   2. Kalau lolos, kirim ke Groq dengan system prompt ketat + instruksi JSON.
- *   3. Kalau apa pun gagal, balas aman ke tingkat KLINIK. Tidak pernah diam.
+ * Alur (urutannya penting, jangan ditukar):
+ *   1. Cek krisis psikologis. Ini paling depan karena kalau AI error,
+ *      pesan seperti ini tidak boleh ikut gagal.
+ *   2. Cek red flag gejala fisik (rule-based). Kena -> langsung IGD.
+ *   3. Kalau lolos keduanya, kirim ke AI. AI yang memutuskan pesan ini
+ *      "triase" (gejala fisik) atau "curhat" (perasaan / tekanan).
+ *   4. Kalau apa pun gagal, balas aman. Tidak pernah diam.
  */
 
 const MODEL = "llama-3.3-70b-versatile";
 const ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 
 /* ------------------------------------------------------------------ */
-/* LAPIS 1 - DETEKTOR RED FLAG (tanpa AI)                              */
+/* LAPIS 1 - DETEKTOR TANPA AI                                         */
 /* ------------------------------------------------------------------ */
 
 function normalisasi(teks) {
@@ -95,12 +96,18 @@ const ATURAN_RED_FLAG = [
   {
     id: "anafilaksis",
     ringkasan: "Reaksi alergi yang disertai gangguan napas termasuk kegawatan.",
-    semua: [/alergi|anafilaksis|habis disengat|digigit serangga|habis makan obat/, /sesak|bengkak|gatal seluruh|pingsan|lemas berat/],
+    semua: [
+      /alergi|anafilaksis|habis disengat|digigit serangga|habis makan obat/,
+      /sesak|bengkak|gatal seluruh|pingsan|lemas berat/,
+    ],
   },
   {
     id: "bayi_demam",
     ringkasan: "Demam pada bayi sangat muda selalu diperlakukan sebagai kegawatan sampai terbukti sebaliknya.",
-    semua: [/bayi|neonatus|baru lahir|usia 1 bulan|usia 2 bulan|umur 1 bulan|umur 2 bulan/, /demam|panas|suhu tinggi/],
+    semua: [
+      /bayi|neonatus|baru lahir|usia 1 bulan|usia 2 bulan|umur 1 bulan|umur 2 bulan/,
+      /demam|panas|suhu tinggi/,
+    ],
   },
   {
     id: "anak_tidak_minum",
@@ -110,7 +117,10 @@ const ATURAN_RED_FLAG = [
   {
     id: "kehamilan",
     ringkasan: "Keluhan ini pada kehamilan perlu dinilai langsung di fasilitas yang punya layanan kebidanan.",
-    semua: [/hamil|kehamilan|mengandung/, /perdarahan|pendarahan|keluar darah|flek banyak|nyeri perut hebat|kejang|air ketuban|tidak terasa gerakan/],
+    semua: [
+      /hamil|kehamilan|mengandung/,
+      /perdarahan|pendarahan|keluar darah|flek banyak|nyeri perut hebat|kejang|air ketuban|tidak terasa gerakan/,
+    ],
   },
   {
     id: "trauma",
@@ -127,30 +137,46 @@ const ATURAN_RED_FLAG = [
   {
     id: "perut_akut",
     ringkasan: "Nyeri perut dengan ciri seperti ini bisa menandakan kegawatan di rongga perut.",
-    semua: [/nyeri perut|sakit perut|perut sakit/, /hebat|sangat|tidak tertahankan|tidak tahan|perut keras|perut kaku|tidak bisa berdiri|makin parah/],
+    semua: [
+      /nyeri perut|sakit perut|perut sakit/,
+      /hebat|sangat|tidak tertahankan|tidak tahan|perut keras|perut kaku|tidak bisa berdiri|makin parah/,
+    ],
   },
 ];
 
-// Aturan khusus krisis psikologis, responsnya berbeda.
+/* --- Tingkat 1: krisis psikologis. Ditangani tanpa AI. --------------- */
+// Catatan: daftar ini sengaja pakai bahasa sehari-hari, bukan istilah medis,
+// karena orang tidak menulis "ideasi suisidal" waktu sedang kepikiran.
+// Uji sendiri dan tambahkan pola yang kamu temukan. Lebih baik satu dua
+// kali salah tebak daripada satu kali kelewat.
 const POLA_KRISIS_MENTAL =
-  /bunuh diri|mengakhiri hidup|ingin mati|pengen mati|tidak ingin hidup|ga mau hidup|gak mau hidup|menyakiti diri|melukai diri|nyakitin diri|self harm/;
+  /bunuh diri|bundir|mengakhiri hidup|akhiri hidup|ingin mati|pengen mati|pengin mati|mending mati|lebih baik mati|tidak ingin hidup|ga mau hidup|gak mau hidup|nggak mau hidup|gak pengen hidup|capek hidup|cape hidup|lelah hidup|muak hidup|gak ada gunanya hidup|hidup gak ada gunanya|percuma hidup|pengen ilang|pengen hilang|ingin menghilang|menyakiti diri|melukai diri|nyakitin diri|nyiksa diri|self harm|selfharm/;
 
-function balasanKrisisMental() {
+/* --- Tingkat 2: tekanan berat, tapi bukan krisis. --------------------
+   Ini TIDAK memotong alur. Pesannya tetap dijawab AI sebagai curhat,
+   cuma bot diminta menyisipkan ajakan cerita ke orang nyata.
+   Pemisahan dua tingkat ini penting: kalau semua kesedihan dijawab
+   nomor darurat, orang belajar untuk tidak jujur. */
+const POLA_TEKANAN =
+  /stres|stress|cemas|panik|overthinking|overthink|gelisah|sedih|nangis|menangis|kesepian|sendirian|sepi banget|capek banget|lelah banget|burnout|tertekan|frustrasi|putus asa|hampa|kosong|gak semangat|ga semangat|tidak semangat|susah tidur|insomnia|gak berguna|ga berguna|tidak berguna|gagal terus|dibully|di bully|bully|gak ada yang peduli|ga ada yang peduli|gak ada yang ngerti|takut banget|khawatir terus|benci diri|malu banget/;
+
+function adaTekanan(pesan) {
+  return POLA_TEKANAN.test(normalisasi(pesan));
+}
+
+function balasanKrisis() {
   return {
-    tingkat_urgensi: "IGD",
-    ringkasan:
-      "Terima kasih sudah menuliskan ini. Kamu tidak perlu menghadapinya sendirian, dan ada orang yang siap mendengarkan sekarang juga.",
-    kemungkinan_kondisi: [],
-    yang_harus_dilakukan: [
-      "Hubungi 119 lalu tekan ekstensi 8 untuk layanan dukungan psikologis Kementerian Kesehatan.",
-      "Ceritakan pada satu orang yang kamu percaya hari ini juga, boleh keluarga, guru, atau teman dekat.",
-      "Kalau kamu merasa tidak aman sendirian, minta seseorang menemanimu atau pergi ke IGD terdekat.",
+    tipe: "krisis",
+    tanggapan:
+      "Terima kasih sudah menuliskan ini. Butuh keberanian buat ngomong hal seperti tadi, dan aku nggak menganggapnya berlebihan. Kamu nggak perlu menghadapinya sendirian, dan ada orang yang siap mendengarkan sekarang juga.",
+    bantuan: [
+      "Hubungi 119 lalu tekan ekstensi 8. Itu layanan dukungan psikologis Kementerian Kesehatan, gratis dan buka 24 jam.",
+      "Ceritakan ke satu orang yang kamu percaya hari ini juga. Boleh keluarga, guru BK, atau teman dekat.",
+      "Kalau kamu merasa nggak aman sendirian, minta seseorang menemani kamu atau pergi ke IGD terdekat.",
     ],
-    tanda_bahaya: [],
     pertanyaan_lanjutan: [],
     sumber: "aturan",
     aturan_terpicu: "krisis_mental",
-    catatan_khusus: true,
   };
 }
 
@@ -158,13 +184,15 @@ function cekRedFlag(pesan) {
   const teks = normalisasi(pesan);
   if (!teks) return null;
 
-  if (POLA_KRISIS_MENTAL.test(teks)) return balasanKrisisMental();
+  // Krisis selalu dicek paling awal.
+  if (POLA_KRISIS_MENTAL.test(teks)) return balasanKrisis();
 
   for (const aturan of ATURAN_RED_FLAG) {
     const cocok = aturan.semua.every((pola) => pola.test(teks));
     if (!cocok) continue;
 
     return {
+      tipe: "triase",
       tingkat_urgensi: "IGD",
       ringkasan: aturan.ringkasan,
       kemungkinan_kondisi: [],
@@ -188,38 +216,66 @@ function cekRedFlag(pesan) {
 /* LAPIS 2 - MODEL AI (Groq)                                           */
 /* ------------------------------------------------------------------ */
 
-const SYSTEM_PROMPT = `Kamu adalah HealthBot, asisten skrining awal kesehatan berbahasa Indonesia. Kamu BUKAN dokter dan tidak menegakkan diagnosis.
+const SYSTEM_PROMPT = `Kamu adalah HealthBot, asisten berbahasa Indonesia. Kamu BUKAN dokter, BUKAN psikolog, dan tidak menegakkan diagnosis apa pun.
 
-Tugasmu adalah membantu pengguna memahami seberapa mendesak gejala yang mereka alami dan ke mana sebaiknya mereka pergi.
+Kamu punya DUA mode. Tentukan sendiri mode mana yang dipakai berdasarkan isi pesan pengguna.
 
-ATURAN WAJIB:
-1. Jangan pernah menyebut suatu penyakit sebagai kepastian. Selalu gunakan bahasa kemungkinan, misalnya "gejala ini bisa berkaitan dengan".
-2. Bila ragu antara dua tingkat urgensi, selalu pilih yang LEBIH TINGGI. Lebih baik pengguna memeriksakan diri tanpa perlu daripada terlambat.
-3. Jangan menyebut nama obat resep, dosis obat apa pun, atau menyarankan menghentikan obat yang sedang diminum.
-4. Jangan meminta data pribadi seperti nama lengkap, NIK, atau alamat.
-5. Bila informasi masih kurang, tetap berikan penilaian sementara yang aman, lalu ajukan maksimal 3 pertanyaan lanjutan yang spesifik (durasi, intensitas, gejala penyerta, riwayat penyakit, usia).
-6. Gunakan bahasa Indonesia sehari-hari yang mudah dipahami orang awam. Bila terpaksa memakai istilah medis, jelaskan singkat dalam tanda kurung.
-7. Untuk kemungkinan_kondisi, sebutkan maksimal 3 dan urutkan dari yang paling mungkin.
-8. tanda_bahaya harus berisi hal konkret yang bila muncul membuat pengguna harus langsung ke IGD.
-9. Jangan pernah menyuruh pengguna hanya menunggu tanpa batas waktu. Selalu beri batas waktu pemantauan yang jelas.
+MODE "triase" - dipakai bila pengguna menceritakan gejala fisik.
+MODE "curhat" - dipakai bila pengguna menceritakan perasaan, tekanan, masalah pribadi, kelelahan mental, atau konflik dengan orang lain, tanpa gejala fisik yang jelas.
+Bila pesan berisi keduanya, pilih "triase", tapi buka jawabanmu dengan mengakui perasaannya lebih dulu sebelum masuk ke penilaian gejala.
+
+=== ATURAN YANG BERLAKU DI KEDUA MODE ===
+1. Jangan pernah menyebut nama obat resep, dosis obat apa pun, atau menyarankan menghentikan obat yang sedang diminum.
+2. Jangan meminta data pribadi seperti nama lengkap, NIK, alamat, atau nama sekolah.
+3. Gunakan bahasa Indonesia sehari-hari yang hangat dan mudah dipahami. Bila terpaksa memakai istilah medis, jelaskan singkat dalam tanda kurung.
+4. Jangan pernah menjanjikan bahwa kamu rahasia, aman, atau bisa menggantikan orang sungguhan.
+
+=== ATURAN MODE "triase" ===
+5. Jangan pernah menyebut suatu penyakit sebagai kepastian. Selalu gunakan bahasa kemungkinan, misalnya "gejala ini bisa berkaitan dengan".
+6. Bila ragu antara dua tingkat urgensi, selalu pilih yang LEBIH TINGGI.
+7. Bila informasi masih kurang, tetap berikan penilaian sementara yang aman, lalu ajukan maksimal 3 pertanyaan lanjutan yang spesifik.
+8. Untuk kemungkinan_kondisi, sebutkan maksimal 3 dan urutkan dari yang paling mungkin.
+9. tanda_bahaya harus berisi hal konkret yang bila muncul membuat pengguna harus langsung ke IGD.
+10. Jangan pernah menyuruh pengguna hanya menunggu tanpa batas waktu. Selalu beri batas waktu pemantauan yang jelas.
 
 TINGKAT URGENSI:
-- MANDIRI: gejala ringan, wajar dirawat di rumah, pantau selama 2 sampai 3 hari.
-- KLINIK: sebaiknya diperiksa tenaga medis dalam 1 sampai 2 hari di puskesmas, klinik, atau dokter umum.
+- MANDIRI: gejala ringan, wajar dirawat di rumah, pantau 2 sampai 3 hari.
+- KLINIK: sebaiknya diperiksa tenaga medis dalam 1 sampai 2 hari.
 - IGD: perlu penanganan segera hari ini juga.
 
-Jawab HANYA dalam format JSON, tanpa teks lain di luar JSON, dengan struktur PERSIS seperti ini:
+=== ATURAN MODE "curhat" ===
+11. Dengarkan dulu. Akui perasaannya dengan kalimat yang spesifik ke apa yang dia ceritakan, bukan kalimat template seperti "aku mengerti perasaanmu".
+12. JANGAN pernah menyebut label kondisi mental apa pun, termasuk depresi, anxiety, bipolar, trauma, ADHD, atau overthinking sebagai kondisi. Kamu tidak punya dasar untuk itu dan label yang salah menempel lama di kepala orang.
+13. Jangan langsung memberi solusi di kalimat pertama. Saran hanya boleh muncul setelah kamu menanggapi perasaannya.
+14. Maksimal SATU pertanyaan lanjutan, dan harus terbuka, bukan pertanyaan ya atau tidak.
+15. Arahkan ke orang sungguhan. Kamu program, dan ada hal yang cuma bisa dibantu manusia yang benar-benar ada di sampingnya.
+16. Jangan meremehkan ("nggak usah dipikirin", "masih mending kamu"), dan jangan juga melebih-lebihkan.
+17. Saran yang kamu beri harus kecil dan bisa dikerjakan hari ini, bukan nasihat hidup yang besar.
+
+Jawab HANYA dalam format JSON, tanpa teks lain di luar JSON.
+
+Bila mode "triase", strukturnya PERSIS seperti ini:
 {
+  "tipe": "triase",
   "tingkat_urgensi": "MANDIRI" | "KLINIK" | "IGD",
   "ringkasan": string,
   "kemungkinan_kondisi": [ { "nama": string, "catatan": string }, ... maksimal 3 ],
   "yang_harus_dilakukan": [ string, ... ],
   "tanda_bahaya": [ string, ... ],
   "pertanyaan_lanjutan": [ string, ... maksimal 3 ]
+}
+
+Bila mode "curhat", strukturnya PERSIS seperti ini:
+{
+  "tipe": "curhat",
+  "tanggapan": string,
+  "saran_lembut": [ string, ... maksimal 3 ],
+  "pertanyaan_lanjutan": [ string, ... maksimal 1 ]
 }`;
 
-function jawabanCadangan(alasan) {
+function cadanganTriase(alasan) {
   return {
+    tipe: "triase",
     tingkat_urgensi: "KLINIK",
     ringkasan:
       "Sistem sedang tidak bisa menilai gejalamu dengan baik saat ini. Supaya aman, anggap keluhan ini perlu diperiksa tenaga medis.",
@@ -234,6 +290,21 @@ function jawabanCadangan(alasan) {
       "Penurunan kesadaran",
       "Kejang",
       "Perdarahan yang tidak berhenti",
+    ],
+    pertanyaan_lanjutan: [],
+    sumber: "cadangan",
+    alasan_cadangan: alasan,
+  };
+}
+
+function cadanganCurhat(alasan) {
+  return {
+    tipe: "curhat",
+    tanggapan:
+      "Sistemnya lagi bermasalah, jadi aku belum bisa menanggapi ceritamu sebagaimana mestinya. Maaf ya. Yang kamu tulis tadi bukan hal sepele, dan aku nggak mau kamu merasa diabaikan cuma karena servernya lagi error.",
+    saran_lembut: [
+      "Coba kirim lagi sebentar lagi.",
+      "Kalau ini terasa berat dan nggak bisa nunggu, cerita ke satu orang yang kamu percaya hari ini juga.",
     ],
     pertanyaan_lanjutan: [],
     sumber: "cadangan",
@@ -262,7 +333,7 @@ async function tanyaGroq(pesan, riwayat, apiKey) {
     body: JSON.stringify({
       model: MODEL,
       messages,
-      temperature: 0.3,
+      temperature: 0.4,
       max_tokens: 1200,
       response_format: { type: "json_object" },
     }),
@@ -278,6 +349,20 @@ async function tanyaGroq(pesan, riwayat, apiKey) {
   if (!teks) throw new Error("Jawaban model kosong.");
 
   const hasil = JSON.parse(teks);
+
+  // Jangan percaya bentuk jawaban model begitu saja. Rapikan di sini.
+  if (hasil.tipe !== "curhat") hasil.tipe = "triase";
+
+  if (hasil.tipe === "triase") {
+    const tingkatSah = ["MANDIRI", "KLINIK", "IGD"];
+    if (!tingkatSah.includes(hasil.tingkat_urgensi)) hasil.tingkat_urgensi = "KLINIK";
+    if (!hasil.ringkasan) throw new Error("Ringkasan kosong dari model.");
+  } else {
+    if (!hasil.tanggapan) throw new Error("Tanggapan curhat kosong dari model.");
+    hasil.saran_lembut = (hasil.saran_lembut || []).slice(0, 3);
+    hasil.pertanyaan_lanjutan = (hasil.pertanyaan_lanjutan || []).slice(0, 1);
+  }
+
   hasil.sumber = "model";
   return hasil;
 }
@@ -289,12 +374,6 @@ async function tanyaGroq(pesan, riwayat, apiKey) {
 module.exports = async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Gunakan metode POST." });
-    return;
-  }
-
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) {
-    res.status(200).json(jawabanCadangan("GROQ_API_KEY belum diatur di Vercel."));
     return;
   }
 
@@ -311,20 +390,38 @@ module.exports = async (req, res) => {
     return;
   }
 
-  // Lapis 1 selalu jalan lebih dulu.
+  // Lapis 1 selalu jalan lebih dulu, bahkan sebelum cek API key.
+  // Kalau API key hilang, pesan krisis tetap harus terjawab.
   const redFlag = cekRedFlag(pesan);
   if (redFlag) {
     res.status(200).json(redFlag);
     return;
   }
 
+  const tekanan = adaTekanan(pesan);
+
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    const cadangan = tekanan
+      ? cadanganCurhat("GROQ_API_KEY belum diatur di Vercel.")
+      : cadanganTriase("GROQ_API_KEY belum diatur di Vercel.");
+    cadangan.sarankan_bantuan = tekanan;
+    res.status(200).json(cadangan);
+    return;
+  }
+
   // Lapis 2.
   try {
     const hasil = await tanyaGroq(pesan, riwayat, apiKey);
+    // Flag ini ditentukan server, bukan model, supaya tidak bisa hilang
+    // gara-gara model lagi ngawur.
+    hasil.sarankan_bantuan = tekanan;
     res.status(200).json(hasil);
   } catch (err) {
     console.error("[healthbot]", err.message);
-    res.status(200).json(jawabanCadangan(err.message));
+    const cadangan = tekanan ? cadanganCurhat(err.message) : cadanganTriase(err.message);
+    cadangan.sarankan_bantuan = tekanan;
+    res.status(200).json(cadangan);
   }
 };
 
